@@ -1,0 +1,41 @@
+# Python environments and caches
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+
+# Native dependencies (cloned separately, built locally)
+/libjpeg-turbo/
+
+# Local test media and generated exports (multi-gigabyte fixtures)
+/TIFF/
+/New TIFF/
+/MP4-HEVC-Main10-PQ/
+/MP4-HEVC-Main10-PQ-New/
+/UHDR-P3/
+/test_files/
+
+# Local build and run artifacts
+/build/
+/dist/
+/artifacts/
+*.log
+
+# Native build outputs. Keep the prebuilt runtime libraries used by the app.
+*.lib
+*.exp
+*.exe
+*.dll
+!uhdr.dll
+!jpeg62.dll
+*.dylib
+!libuhdr.dylib
+!libjpeg.62.dylib
+
+# Editor / OS
+.vscode/
+*.DS_Store
+Thumbs.db
+
+# Local launcher bundle and legacy app build
+/*.app/
