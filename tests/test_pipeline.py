@@ -12,7 +12,7 @@ from PIL import Image
 import color
 from grading import Primaries, apply_primaries, map_primaries
 from image_io import DecodeCache, decode_image
-from processing import Settings, prepare_p3, source_codes, output_size, encode_uhdr
+from processing import Settings, prepare_p3, prepare_pq, source_codes, output_size, encode_uhdr
 from exporter import export_image
 from tools.convert_p3_pq_tiff_to_hevc_mp4 import probe
 
@@ -149,6 +149,40 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(output_size((400,200),Settings(width=100,height=100)),(100,50))
         self.assertEqual(output_size((400,200),Settings(width=100,height=100,keep_aspect=False)),(100,100))
         self.assertEqual(output_size((400,200),Settings()),(400,200))
+        self.assertEqual(output_size((400,200),Settings(width='50%')),(200,100))
+        self.assertEqual(output_size((400,200),Settings(height='25%')),(100,50))
+        self.assertEqual(output_size((400,200),Settings(width='50%',height='25%',keep_aspect=False)),(200,50))
+        with self.assertRaises(ValueError): Settings(width='0%').validate()
+        with self.assertRaises(ValueError): Settings(width='1920.5').validate()
+
+    def test_hevc_color_profile_levels_roundtrip_and_options(self):
+        image=decode_image(self.p/'source.tif')
+        # Matching BT.2020 input retains its original gamut for Main10 export.
+        bt2020=dataclasses.replace(Settings(),input_color_space='bt2020')
+        np.testing.assert_array_equal(prepare_pq(image,bt2020,'bt2020'),image.normalized())
+        with self.assertRaises(ValueError): Settings(hevc_profile='main444-10').validate()
+        with self.assertRaises(ValueError): Settings(hevc_data_levels='auto').validate()
+
+        out=self.p/'full422.mp4'
+        options=Settings(input_color_space='p3',hevc_color_space='p3',hevc_profile='main422-10',
+                         hevc_data_levels='full',preset='ultrafast')
+        export_image(image,out,options,'hevc')
+        stream=probe(out)['streams'][0]
+        self.assertEqual(stream['profile'],'Rext')
+        self.assertEqual(stream['pix_fmt'],'yuv422p10le')
+        self.assertEqual(stream['color_primaries'],'smpte432')
+        self.assertEqual(stream['color_range'],'pc')
+        self.assertEqual(stream['nb_frames'],'1')
+
+        converted=self.p/'video-range-bt2020.mp4'
+        settings=Settings(input_color_space='p3',hevc_color_space='bt2020',
+                          hevc_data_levels='video',preset='ultrafast')
+        export_image(image,converted,settings,'hevc')
+        stream=probe(converted)['streams'][0]
+        self.assertEqual(stream['profile'],'Main 10')
+        self.assertEqual(stream['pix_fmt'],'yuv420p10le')
+        self.assertEqual(stream['color_primaries'],'bt2020')
+        self.assertEqual(stream['color_range'],'tv')
 
     def test_pq_alpha_composite_is_linear(self):
         rgba=np.full((32,32,4),128,np.uint8); rgba[...,3]=128

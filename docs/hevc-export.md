@@ -1,17 +1,19 @@
 # HEVC export controls
 
-The application exports a single HEVC Main10 I-frame in an MP4 container,
-one second at 1 fps, hvc1, 10-bit YUV 4:2:0, Video levels, BT.2020/PQ,
-with mastering-display and content-light metadata. Odd dimensions are
-extended by one edge pixel to satisfy 4:2:0. The existing conversion script's
-zscale color conversion and ffprobe verification are reused.
+The application exports one PQ HEVC I-frame in an MP4 container, one second
+at 1 fps, with mastering-display and content-light metadata. By default the
+output primaries match the selected input primaries and data levels are Full.
+Choose BT.2020 or P3-D65 primaries, Main10 4:2:0 or Main10 4:2:2, and Full or
+Video data levels. Odd dimensions are extended at the edge to satisfy the
+selected chroma subsampling. FFprobe verifies the resulting stream and frame.
 
 The UI uses Deliver-style terminology documented in Blackmagic's Colorist
 Guide to DaVinci Resolve 20 (printed pages 438-439):
 https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf
 
-- Encoding Profile: Main10 (fixed).
-- Data Levels: Video (fixed).
+- Encoding Profile: Main10 4:2:0 or Main10 4:2:2.
+- Data Levels: Full (default) or Video.
+- Color Space: Match Input (default), BT.2020, or P3-D65.
 - Quality / Automatic: Best, High, Medium, Low.
 - Quality / Restrict to: bitrate in Kb/s.
 
@@ -25,6 +27,6 @@ file's total bits per second exceed the target; this is not a strict file-size
 limit. Frame rate, key-frame interval and frame reordering have no useful
 choices for a single-frame export and are fixed rather than exposed.
 
-JPEG controls (including Gainmap settings) are absent from HEVC mode. HEVC
+JPEG controls (including Gain Map settings) are absent from HEVC mode. HEVC
 controls are absent from JPEG mode. Hidden edits are ignored when collecting
 settings, preventing irrelevant validation errors.

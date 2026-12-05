@@ -32,6 +32,17 @@ The included macOS library identifies as 3.2.1 (build 20260722); the inherited
 Windows library identifies as 3.1.91 (build 20260521). The license copies were
 retained from the locally installed libjpeg-turbo 3.2.1 documentation.
 
+## toGainMapHDR Apple Gain Map reference
+
+The ImageIO/Core Image auxiliary-image export approach and legacy gain-map
+transfer curve / MakerApple headroom mapping in
+`scripts/apple_gainmap_writer.swift` is adapted from
+[chemharuka/toGainMapHDR](https://github.com/chemharuka/toGainMapHDR), commit
+`5dba4e2bbc06e02c3b02f4ed7ecd78f8fe1b1b02` (MIT, Copyright 2024 chemharuka).
+Adaptive mode preserves the existing Ultra HDR RGB gain-map parameters
+and SDR base; legacy mode derives a monochrome gain map from the same renditions; HEIC encoding uses Apple's system frameworks. The MIT License
+is included at `licenses/toGainMapHDR/LICENSE`.
+
 ## Resolve-style LGGO reconstruction
 
 The mathematical model and empirical Offset scale are adapted from

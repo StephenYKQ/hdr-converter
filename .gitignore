@@ -39,3 +39,6 @@ Thumbs.db
 
 # Local launcher bundle and legacy app build
 /*.app/
+
+# Locally compiled Apple Gain Map writer
+/bin/apple_gainmap_writer

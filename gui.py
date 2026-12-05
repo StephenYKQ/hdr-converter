@@ -10,8 +10,9 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageDraw, ImageTk
 from grading import Primaries
 from image_io import DecodeCache, SUPPORTED_EXTENSIONS, inspect_image
-from processing import Settings
+from processing import Settings, parse_dimension
 from exporter import export_image
+from apple_gainmap import apple_gainmap_available as _apple_gainmap_available
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
     Base = TkinterDnD.Tk
@@ -27,12 +28,14 @@ LINE = '#303030'
 ACCENT = '#0f62fe'
 DEFAULTS = {'lift': 0., 'gamma': 0., 'gain': 1., 'offset': 25.}
 LIMITS = {'lift': (-1., 1.), 'gamma': (-1., 1.), 'gain': (0., 10.), 'offset': (-100., 100.)}
+OUTPUT_FORMATS = {'Ultra HDR JPEG': 'uhdr', 'Adaptive HDR HEIC': 'apple_gainmap',
+                  'Apple Gain Map HEIC': 'apple_gainmap_legacy', 'Single-frame MP4': 'hevc'}
 
 
 class App(Base):
     def __init__(self):
         super().__init__()
-        self.title('HDR Converter')
+        self.title('')
         self.geometry('920x960')
         self.minsize(920, 960)
         self.configure(bg=BG)
@@ -55,6 +58,11 @@ class App(Base):
         self._update_output_controls()
         self._kind.trace_add('write', lambda *_: self._update_output_controls())
         self._hevc_mode.trace_add('write', lambda *_: self._update_hevc_quality())
+        # ttk's keyboard activation sleeps inside Tcl. Use asynchronous feedback
+        # and a local bindtag so other Tk windows keep their default bindings.
+        self.bind_class('ResponsiveButton', '<space>', self._activate_button)
+        self.bind_class('ResponsiveButton', '<<Invoke>>', self._activate_button)
+        self._responsive_buttons(self)
         # Tk/macOS may route wheel events to the focused widget. Resolve the
         # pointer target and dispatch before Entry/Canvas class bindings.
         self.bind_class('PrimariesWheel', '<MouseWheel>', self._dispatch_wheel)
@@ -152,6 +160,7 @@ class App(Base):
         s.map('Export.TButton', foreground=[('disabled', MUTED)])
         s.configure('TEntry', fieldbackground=FIELD, background=BG, foreground=TEXT,
                     insertcolor=TEXT, padding=(10, 0), borderwidth=0)
+        s.map('TEntry', foreground=[('disabled', '#737373')])
         s.configure('TCombobox', fieldbackground=FIELD, background=BG, foreground=TEXT,
                     arrowcolor=MUTED, padding=(10, 0), borderwidth=0)
         s.map('TCombobox', fieldbackground=[('readonly', FIELD)], foreground=[('readonly', TEXT)],
@@ -185,17 +194,23 @@ class App(Base):
         self._grade = {k: tk.StringVar(value=f'{v:.2f}') for k, v in DEFAULTS.items()}
         self._out_var = tk.StringVar(value='')
         self._kind = tk.StringVar(value='Ultra HDR JPEG')
-        self._width = tk.StringVar(value='0')
-        self._height = tk.StringVar(value='0')
+        self._width = tk.StringVar(value='')
+        self._height = tk.StringVar(value='')
         self._resize = tk.BooleanVar(value=False)
         self._aspect = tk.BooleanVar(value=True)
+        self._resize_axis = tk.StringVar(value='Width')
+        self._resize_hint = tk.StringVar()
+        self._auto_dimension = tk.StringVar(value='Auto')
         self._quality = tk.StringVar(value='95')
         self._hevc_mode = tk.StringVar(value='Automatic')
         self._hevc_quality = tk.StringVar(value='Best')
         self._bitrate = tk.StringVar(value='20000')
+        self._hevc_space = tk.StringVar(value='Match Input')
+        self._hevc_profile = tk.StringVar(value='Main10')
+        self._hevc_levels = tk.StringVar(value='Full')
         self._jobs = tk.StringVar(value='2')
         self._force = tk.BooleanVar(value=False)
-        self._primaries = tk.StringVar(value='P3-D65 PQ')
+        self._primaries = tk.StringVar(value='P3-D65 ST2084')
         self._pipeline = tk.StringVar(value='LUT')
         self._gamut = tk.StringVar(value='Compress (ACES RGC)')
         self._gm_scale = tk.StringVar(value='1')
@@ -229,7 +244,7 @@ class App(Base):
         right = ttk.Frame(body)
         right.grid(row=0, column=2, sticky='nsew', padx=(20, 0))
         self._label(left, 'INPUT')
-        self._form_row(left, 'Color Space', self._primaries, ['P3-D65 PQ', 'BT.2020 PQ'])
+        self._form_row(left, 'Color Space', self._primaries, ['P3-D65 ST2084', 'BT.2020 ST2084'])
         files = ttk.Frame(left)
         files.pack(fill='both', expand=True, pady=(16, 16))
         self._file_table = ttk.Treeview(files, columns=('name', 'resolution', 'size'),
@@ -291,49 +306,63 @@ class App(Base):
         ttk.Frame(left, height=8).pack()
 
         self._label(right, 'OUTPUT')
-        self._form_row(right, 'Format', self._kind, ['Ultra HDR JPEG', 'HEVC MP4'])
+        formats = ['Ultra HDR JPEG']
+        if _apple_gainmap_available():
+            formats.extend(['Adaptive HDR HEIC', 'Apple Gain Map HEIC'])
+        formats.append('Single-frame MP4')
+        self._form_row(right, 'Format', self._kind, formats)
         self._format_options = ttk.Frame(right)
         self._format_options.pack(fill='x')
+        self._format_options.columnconfigure(0, weight=1)
+        self._format_options.configure(height=260)
+        self._format_options.grid_propagate(False)
         self._jpeg_options = ttk.Frame(self._format_options)
-        self._form_row(self._jpeg_options, 'Quality', self._quality)
-        self._jpeg_advanced = ttk.Frame(self._jpeg_options)
-        self._advanced_open = False
-        self._advanced_button = ttk.Button(self._jpeg_options, text='Advanced', command=self._toggle_advanced)
-        self._advanced_button.pack(anchor='w', pady=(6, 0))
-        for index, (label, variable) in enumerate([
-                ('Gainmap Scale', self._gm_scale), ('Gainmap Gamma', self._gm_gamma),
-                ('HDR Peak (nits)', self._peak), ('SDR White (nits)', self._white)]):
-            column, row = (index % 2) * 2, index // 2
-            ttk.Label(self._jpeg_advanced, text=label, font=('Helvetica Neue', 10)).grid(
-                row=row, column=column, sticky='w', padx=(0 if column == 0 else 12, 5), pady=4)
-            ttk.Entry(self._jpeg_advanced, textvariable=variable, width=6, justify='right',
-                      font=('Helvetica Neue', 12)).grid(
-                row=row, column=column+1, sticky='ew', pady=4)
-        self._jpeg_advanced.columnconfigure(1, weight=1)
-        self._jpeg_advanced.columnconfigure(3, weight=1)
-        ttk.Checkbutton(self._jpeg_advanced, text='B&W SDR Base', variable=self._bw).grid(
-            row=2, column=0, columnspan=2, sticky='w', pady=(3, 0))
-        ttk.Checkbutton(self._jpeg_advanced, text='Force RGB Gainmap', variable=self._rgb_gain).grid(
-            row=2, column=2, columnspan=2, sticky='w', padx=(12, 0), pady=(3, 0))
+        self._legacy_options = ttk.Frame(self._format_options)
+        # Use the same field widths, order, and row spacing for each format.
+        for panel in (self._jpeg_options, self._legacy_options):
+            self._form_row(panel, 'Quality', self._quality)
+            for label, variable in [
+                ('Gain Map Scale', self._gm_scale), ('Gain Map Gamma', self._gm_gamma),
+                ('HDR Peak (nits)', self._peak), ('SDR White (nits)', self._white)]:
+                if panel is self._legacy_options and variable is self._gm_gamma:
+                    continue
+                self._form_row(panel, label, variable)
+        flags = ttk.Frame(self._jpeg_options)
+        flags.pack(fill='x', pady=(2, 0))
+        ttk.Checkbutton(flags, text='B&W SDR Base', variable=self._bw).pack(side='left')
+        ttk.Checkbutton(flags, text='Force RGB Gain Map', variable=self._rgb_gain).pack(side='right')
         self._hevc_options = ttk.Frame(self._format_options)
-        self._static_row(self._hevc_options, 'Codec', 'H.265')
-        self._static_row(self._hevc_options, 'Encoding Profile', 'Main10')
-        self._static_row(self._hevc_options, 'Data Levels', 'Video')
+        self._form_row(self._hevc_options, 'Color Space', self._hevc_space, ['Match Input', 'BT.2020', 'P3-D65'])
+        self._form_row(self._hevc_options, 'Encoding Profile', self._hevc_profile, ['Main10', 'Main10 4:2:2'])
+        self._form_row(self._hevc_options, 'Data Levels', self._hevc_levels, ['Full', 'Video'])
         self._form_row(self._hevc_options, 'Quality', self._hevc_mode, ['Automatic', 'Restrict to'])
-        self._hevc_auto = ttk.Frame(self._hevc_options)
-        self._form_row(self._hevc_auto, '', self._hevc_quality, ['Best', 'High', 'Medium', 'Low'])
-        self._hevc_restrict = ttk.Frame(self._hevc_options)
+        quality_options = ttk.Frame(self._hevc_options)
+        quality_options.pack(fill='x')
+        quality_options.columnconfigure(0, weight=1)
+        self._hevc_auto = ttk.Frame(quality_options)
+        self._form_row(self._hevc_auto, 'Preset', self._hevc_quality, ['Best', 'High', 'Medium', 'Low'])
+        self._hevc_restrict = ttk.Frame(quality_options)
         self._form_row(self._hevc_restrict, 'Kb/s', self._bitrate)
+        for panel in (self._jpeg_options, self._legacy_options, self._hevc_options):
+            panel.grid(row=0, column=0, sticky='new')
+        for panel in (self._hevc_auto, self._hevc_restrict):
+            panel.grid(row=0, column=0, sticky='ew')
         self._separator(right).pack(fill='x', pady=14)
         resize_bar = ttk.Frame(right)
         resize_bar.pack(fill='x')
-        ttk.Checkbutton(resize_bar, text='Resize', variable=self._resize, command=self._update_resize).pack(side='left')
+        self._resize_button = ttk.Checkbutton(resize_bar, text='Resize', variable=self._resize, command=self._update_resize)
+        self._resize_button.pack(side='left')
         self._size_fields = ttk.Frame(right)
         self._size_fields.pack(fill='x')
         self._width_entry = self._form_row(self._size_fields, 'Width', self._width)
         self._height_entry = self._form_row(self._size_fields, 'Height', self._height)
-        self._aspect_button = ttk.Checkbutton(self._size_fields, text='Lock Aspect Ratio', variable=self._aspect)
-        self._aspect_button.pack(anchor='w', pady=(3, 0))
+        self._aspect_button = ttk.Checkbutton(resize_bar, text='Lock Aspect Ratio', variable=self._aspect,
+                                              command=self._update_resize)
+        self._aspect_button.pack(side='right')
+        self._resize_axis_control = self._form_row(self._size_fields, 'Resize By', self._resize_axis, ['Width', 'Height'])
+        self._resize_axis_control.bind('<<ComboboxSelected>>', self._update_resize)
+        ttk.Label(self._size_fields, textvariable=self._resize_hint, style='Muted.TLabel',
+                  font=('Helvetica Neue', 10)).pack(anchor='w', pady=(3, 0))
         self._update_resize()
         self._bottom_settings = ttk.Frame(right)
         self._bottom_settings.pack(fill='x', side='bottom', pady=(12, 0))
@@ -371,38 +400,51 @@ class App(Base):
         widget.pack(side='right', fill='x', expand=True)
         return widget
 
-    def _static_row(self, parent, label, value):
-        row = ttk.Frame(parent)
-        row.pack(fill='x', pady=5)
-        ttk.Label(row, text=label, width=17).pack(side='left')
-        ttk.Label(row, text=value, style='Muted.TLabel').pack(side='right')
-
     def _update_output_controls(self):
-        self._jpeg_options.pack_forget()
-        self._hevc_options.pack_forget()
-        active = self._hevc_options if self._kind.get() == 'HEVC MP4' else self._jpeg_options
-        active.pack(fill='x')
+        for panel in (self._jpeg_options, self._legacy_options, self._hevc_options):
+            panel.grid_remove()
+        active = {'Ultra HDR JPEG': self._jpeg_options,
+                  'Adaptive HDR HEIC': self._jpeg_options,
+                  'Apple Gain Map HEIC': self._legacy_options,
+                  'Single-frame MP4': self._hevc_options}[self._kind.get()]
+        active.grid()
         self._update_hevc_quality()
 
     def _update_hevc_quality(self):
-        self._hevc_auto.pack_forget()
-        self._hevc_restrict.pack_forget()
+        self._hevc_auto.grid_remove()
+        self._hevc_restrict.grid_remove()
         active = self._hevc_auto if self._hevc_mode.get() == 'Automatic' else self._hevc_restrict
-        active.pack(fill='x')
+        active.grid()
 
-    def _toggle_advanced(self):
-        self._advanced_open = not self._advanced_open
-        if self._advanced_open:
-            self._jpeg_advanced.pack(fill='x', before=self._advanced_button, pady=(8, 0))
-        else:
-            self._jpeg_advanced.pack_forget()
-        self._advanced_button.configure(text='Less' if self._advanced_open else 'Advanced')
+    def _update_resize(self, _event=None):
+        enabled, locked = self._resize.get(), self._aspect.get()
+        axis = self._resize_axis.get()
+        for name, entry, variable in [('Width', self._width_entry, self._width),
+                                      ('Height', self._height_entry, self._height)]:
+            automatic = enabled and locked and name != axis
+            desired_variable = self._auto_dimension if automatic else variable
+            if entry.cget('textvariable') != str(desired_variable):
+                entry.configure(textvariable=desired_variable)
+            entry.state(['!disabled'] if enabled and not automatic else ['disabled'])
+        self._aspect_button.state(['!disabled'] if enabled else ['disabled'])
+        self._resize_axis_control.configure(state='readonly' if enabled and locked else 'disabled')
+        self._resize_hint.set(('Enable Resize to set dimensions.' if not enabled else
+                               'Enter pixels or % (1920 / 50%).' +
+                               (f' {"Height" if axis == "Width" else "Width"} is automatic.' if locked else '')))
 
-    def _update_resize(self):
-        if self._resize.get():
-            self._size_fields.pack(fill='x')
-        else:
-            self._size_fields.pack_forget()
+    def _responsive_buttons(self, widget):
+        if isinstance(widget, (ttk.Button, ttk.Checkbutton)):
+            widget.bindtags(('ResponsiveButton', *widget.bindtags()))
+        for child in widget.winfo_children():
+            self._responsive_buttons(child)
+
+    def _activate_button(self, event):
+        widget = event.widget
+        if not widget.instate(['disabled']):
+            widget.state(['pressed'])
+            widget.invoke()
+            self.after(75, lambda: widget.state(['!pressed']) if widget.winfo_exists() else None)
+        return 'break'
 
     def _draw_strip(self, key):
         zone = self._grade_zones.get(key)
@@ -482,20 +524,31 @@ class App(Base):
         self._grade[key].set(f'{DEFAULTS[key]:.2f}')
 
     def _collect_settings(self):
-        hevc = self._kind.get() == 'HEVC MP4'
+        hevc = self._kind.get() == 'Single-frame MP4'
         try:
+            width = height = 0
+            if self._resize.get():
+                if not self._aspect.get() or self._resize_axis.get() == 'Width':
+                    width = parse_dimension(self._width.get())
+                if not self._aspect.get() or self._resize_axis.get() == 'Height':
+                    height = parse_dimension(self._height.get())
             options = dict(
                 grade=Primaries(**{k: float(v.get()) for k,v in self._grade.items()}),
-                input_color_space='p3' if self._primaries.get() == 'P3-D65 PQ' else 'bt2020',
-                transfer='pq', width=int(self._width.get()) if self._resize.get() else 0,
-                height=int(self._height.get()) if self._resize.get() else 0,
+                input_color_space='p3' if self._primaries.get() == 'P3-D65 ST2084' else 'bt2020',
+                transfer='pq', width=width, height=height,
                 keep_aspect=self._aspect.get(), pipeline=self._pipeline.get().lower(),
                 gamut='clip' if self._gamut.get() == 'Clip' else 'compress')
             # Ignore hidden format options entirely, including invalid edit text.
             if hevc:
-                options.update(hevc_rate_control='bitrate' if self._hevc_mode.get()=='Restrict to' else 'automatic',
+                options.update(hevc_color_space={'Match Input': 'match', 'BT.2020': 'bt2020', 'P3-D65': 'p3'}[self._hevc_space.get()],
+                               hevc_profile='main422-10' if self._hevc_profile.get() == 'Main10 4:2:2' else 'main10',
+                               hevc_data_levels=self._hevc_levels.get().lower(),
+                               hevc_rate_control='bitrate' if self._hevc_mode.get()=='Restrict to' else 'automatic',
                                hevc_quality=self._hevc_quality.get().lower(),
                                bitrate_kbps=int(self._bitrate.get()) if self._hevc_mode.get()=='Restrict to' else 20000)
+            elif self._kind.get() == 'Apple Gain Map HEIC':
+                options.update(quality=int(self._quality.get()), gainmap_scale=int(self._gm_scale.get()),
+                               peak_nits=float(self._peak.get()), sdr_tm_white=float(self._white.get()))
             else:
                 options.update(quality=int(self._quality.get()), gainmap_scale=int(self._gm_scale.get()),
                                gainmap_gamma=float(self._gm_gamma.get()), peak_nits=float(self._peak.get()),
@@ -589,11 +642,15 @@ class App(Base):
             jobs = int(self._jobs.get())
             if not 1 <= jobs <= 8:
                 raise ValueError('Parallel Jobs must be between 1 and 8.')
-            kind = 'hevc' if self._kind.get()=='HEVC MP4' else 'uhdr'
+            kind = OUTPUT_FORMATS[self._kind.get()]
+            if kind in {'apple_gainmap', 'apple_gainmap_legacy'}:
+                if not _apple_gainmap_available():
+                    raise ValueError('Apple Gain Map HEIC export requires macOS 15 or newer.')
             out = self._output_directory()
             if out and not out.is_dir():
                 raise ValueError('Output location does not exist.')
-            suffix = '.mp4' if kind=='hevc' else '.uhdr.jpg'
+            suffix = {'hevc': '.mp4', 'uhdr': '.uhdr.jpg',
+                      'apple_gainmap': '.heic', 'apple_gainmap_legacy': '.legacy.heic'}[kind]
             destinations = [(out or p.parent)/(p.stem+suffix) for p in self._files]
             if len(set(destinations)) != len(destinations):
                 raise ValueError('Duplicate output names. Render matching filenames separately.')

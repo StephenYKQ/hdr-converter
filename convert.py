@@ -51,7 +51,7 @@ from uhdr_ctypes import (
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("input",  help="Input static RGB image (TIFF/PNG/JPEG/BMP/WebP/...)")
-    p.add_argument("output", help="Output Ultra HDR JPEG path")
+    p.add_argument("output", help="Output image/video path (.jpg, .heic, or .mp4)")
     p.add_argument("--input-color-space", choices=["bt2020", "p3"], default="bt2020",
                    help="Input RGB primaries: bt2020 (default) or p3 (Display P3 D65). "
                         "TIFF metadata is not used because these files have no ICC/CICP tag.")
@@ -63,13 +63,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--width", type=int, default=0)
     p.add_argument("--height", type=int, default=0)
     p.add_argument("--stretch", action="store_true", help="Do not preserve aspect ratio")
-    p.add_argument("--output-format", choices=["uhdr", "hevc"], default="uhdr")
+    p.add_argument("--output-format", choices=["uhdr", "hevc", "apple_gainmap", "apple_gainmap_legacy"], default="uhdr",
+                   help="output format: Ultra HDR JPEG, HEVC MP4, Apple Adaptive HDR HEIC, or Apple Legacy Gain Map HEIC (macOS)")
     p.add_argument("--hevc-quality", choices=["best", "high", "medium", "low"], default="best")
     p.add_argument("--bitrate-kbps", type=int, default=None)
     p.add_argument("--crf", type=float, default=None)
     p.add_argument("--preset", choices=["ultrafast", "fast", "medium", "slow"], default="slow")
     p.add_argument("--quality", type=int, default=95,
-                   help="JPEG quality 0-100 for base and gain map (default: 95)")
+                   help="JPEG/HEIC quality 0-100 (default: 95)")
     p.add_argument("--gainmap-scale", type=int, default=1,
                    help="Gain map downscale factor 1-128 (default: 1)")
     p.add_argument("--gainmap-gamma", type=float, default=1.0,

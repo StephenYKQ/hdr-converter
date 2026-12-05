@@ -4,10 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current application
 
-HDR Converter v1.0.0 provides PQ still-image grading and batch export to
-Ultra HDR JPEG or single-frame HEVC Main10 MP4. The GUI calls `exporter.py`
+HDR Converter v1.1.0 adds RGB Adaptive and monochrome Legacy Apple Gain Map HEIC to PQ still-image grading and
+batch export alongside Ultra HDR JPEG and single-frame HEVC Main10 MP4. The GUI calls `exporter.py`
 directly, using `image_io.py`, `grading.py` and `processing.py` for decoding,
-Lift/Gamma/Gain/Offset controls and resizing. `convert.py` retains the TIFF CLI.
+Lift/Gamma/Gain/Offset controls and resizing. `apple_gainmap.py` encodes the
+Apple-compatible ISO RGB map using the Ultra HDR base, gain samples and metadata,
+or a legacy single-channel map using the decoded HDR/SDR luminance ratio. `convert.py` retains the TIFF CLI.
 The GUI defaults to Display P3-D65 PQ; BT.2020 PQ is selectable.
 
 Run regression checks with `uv run python -m unittest discover -s tests -v`

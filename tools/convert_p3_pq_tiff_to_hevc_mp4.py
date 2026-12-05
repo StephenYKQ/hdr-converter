@@ -210,7 +210,7 @@ def probe(path: Path) -> dict:
     return json.loads(result.stdout)
 
 
-def verify(path: Path, expected_cll: int, expected_fall: int) -> dict[str, object]:
+def verify(path: Path, expected_cll: int, expected_fall: int, *, expected_stream=None) -> dict[str, object]:
     data = probe(path)
     streams = data.get("streams", [])
     frames = data.get("frames", [])
@@ -219,7 +219,7 @@ def verify(path: Path, expected_cll: int, expected_fall: int) -> dict[str, objec
 
     stream = streams[0]
     frame = frames[0]
-    expected_stream = {
+    expected_values = {
         "codec_name": "hevc",
         "profile": "Main 10",
         "codec_tag_string": "hvc1",
@@ -230,7 +230,8 @@ def verify(path: Path, expected_cll: int, expected_fall: int) -> dict[str, objec
         "color_primaries": "bt2020",
         "nb_frames": "1",
     }
-    for key, expected in expected_stream.items():
+    expected_values.update(expected_stream or {})
+    for key, expected in expected_values.items():
         if stream.get(key) != expected:
             raise RuntimeError(
                 f"{path}: {key}={stream.get(key)!r}, expected {expected!r}"

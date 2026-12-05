@@ -2,10 +2,15 @@
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 root = Path(SPECPATH)
+apple_gainmap_writer = root/'bin/apple_gainmap_writer'
+binaries = [(str(root/'libuhdr.dylib'),'.'), (str(root/'libjpeg.62.dylib'),'.'),
+            ('/opt/homebrew/bin/ffmpeg','.'), ('/opt/homebrew/bin/ffprobe','.')]
+if not apple_gainmap_writer.is_file():
+    raise SystemExit('Run scripts/build_apple_gainmap_writer.sh before building the app.')
+binaries.append((str(apple_gainmap_writer), '.'))
 a = Analysis(
     [str(root / 'gui.py')], pathex=[str(root)],
-    binaries=[(str(root/'libuhdr.dylib'),'.'), (str(root/'libjpeg.62.dylib'),'.'),
-              ('/opt/homebrew/bin/ffmpeg','.'), ('/opt/homebrew/bin/ffprobe','.')],
+    binaries=binaries,
     datas=[(str(root/'assets'),'assets'),
            (str(root/'THIRD_PARTY_NOTICES.md'),'.'), (str(root/'NOTICE.md'),'.'),
            (str(root/'licenses'),'licenses'),
@@ -25,7 +30,7 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='HDRConverter',
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='HDRConverter')
 app = BUNDLE(coll, name='HDR Converter.app', icon=str(root/'assets/HDRConverter.icns'),
              bundle_identifier='com.stecage.hdr-converter',
-             info_plist={'CFBundleDisplayName':'HDR Converter','CFBundleShortVersionString':'1.0.0',
-                         'CFBundleVersion':'100','NSHighResolutionCapable':True,
+             info_plist={'CFBundleDisplayName':'HDR Converter','CFBundleShortVersionString':'1.1.0',
+                         'CFBundleVersion':'110','NSHighResolutionCapable':True,
                          'LSMinimumSystemVersion':'12.0',
                          'NSHumanReadableCopyright':'HDR Converter · includes open-source components; see THIRD_PARTY_NOTICES.md'})

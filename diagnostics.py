@@ -32,9 +32,16 @@ def verify_runtime(destination):
     assert (stream['width'],stream['height'])==(66,42)
     assert stream['nb_frames']=='1'
     assert stream['codec_name']=='hevc' and stream['profile']=='Main 10'
+    outputs=[str(jpg),str(mp4)]
+    from apple_gainmap import apple_gainmap_available
+    if apple_gainmap_available():
+        apple=export_image(image,folder/'runtime.apple-gainmap.heic',settings,'apple_gainmap',force=True)
+        outputs.append(str(apple))
+        legacy=export_image(image,folder/'runtime.legacy.heic',settings,'apple_gainmap_legacy',force=True)
+        outputs.append(str(legacy))
     report={'status':'PASS','frozen':bool(getattr(sys,'frozen',False)),
             'python':sys.version,'ffmpeg':tool_path('ffmpeg'), 'ffprobe':tool_path('ffprobe'),
-            'decode':'16-bit PNG','outputs':[str(jpg),str(mp4)],
+            'decode':'16-bit PNG','outputs':outputs,
             'hevc':{k:stream[k] for k in ['codec_name','profile','width','height','nb_frames','pix_fmt','color_space','color_transfer','color_primaries','codec_tag_string']}}
     (folder/'runtime-check.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
